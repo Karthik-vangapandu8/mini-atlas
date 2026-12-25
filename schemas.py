@@ -1,0 +1,34 @@
+from pydantic import BaseModel,Field
+from typing import Literal
+
+class Character(BaseModel):
+    canonical_name:str
+    aliases: list[str] = Field(default_factory=list)
+    role:str
+    family_links:list[str] = Field(default_factory=list)
+
+
+
+class Entity(BaseModel):
+    source_term: str
+    category: str
+    context: str
+
+class EpisodeExtraction(BaseModel):
+    episode_no: int
+    characters: list[Character]
+    entities: list[Entity]
+    summary: str
+    cliffhanger: str
+
+class EntityStrategy(BaseModel):
+    source_term:str
+    tier:Literal["LOCALIZE","ADAPT","ORIGINAL"]
+    guideline:str
+
+class StrategyPlan(BaseModel):
+    target_culture:str
+    tone_guide:str
+    entity_strategies: list[EntityStrategy]
+
+
