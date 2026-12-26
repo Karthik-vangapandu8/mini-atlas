@@ -65,6 +65,16 @@ class StoryBible:
                     status TEXT DEFAULT 'NEEDS_HUMAN_REVIEW'
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS adapted_episodes (
+                    episode_no INTEGER PRIMARY KEY,
+                    adapted_text TEXT,
+                    leaks_json TEXT,
+                    prompt_tokens INTEGER,
+                    completion_tokens INTEGER,
+                    cost_usd REAL
+                )
+            """)
 
     def save_extraction(self, extraction: EpisodeExtraction, original_text: str):
         with sqlite3.connect(self.db_path) as conn:
@@ -176,4 +186,49 @@ class StoryBible:
         with sqlite3.connect(self.db_path) as conn:
             return conn.execute(
                 "SELECT source_name, current_localized, reason, status FROM review_queue"
+            ).fetchall()
+
+    def resolve_human_review(
+        self,
+        source_name: str,
+        approved_localized: str,
+        item_type: str = "entity",
+        rationale: str = "Human-approved via HITL",
+    ):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM mappings WHERE source_name = ?", (source_name,))
+            conn.execute(
+                "INSERT INTO mappings (source_name, localized_name, item_type, rationale) VALUES (?, ?, ?, ?)",
+                (source_name, approved_localized, item_type, rationale),
+            )
+            conn.execute(
+                "UPDATE review_queue SET current_localized = ?, status = 'APPROVED' WHERE source_name = ?",
+                (approved_localized, source_name),
+            )
+
+    def get_episodes_full(self):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute(
+                "SELECT episode_no, original_text, summary, cliffhanger FROM episodes ORDER BY episode_no"
+            ).fetchall()
+
+    def save_adapted_episode(
+        self,
+        episode_no: int,
+        adapted_text: str,
+        leaks: list[str],
+        prompt_tokens: int,
+        completion_tokens: int,
+        cost_usd: float,
+    ):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO adapted_episodes VALUES (?, ?, ?, ?, ?, ?)",
+                (episode_no, adapted_text, json.dumps(leaks), prompt_tokens, completion_tokens, cost_usd),
+            )
+
+    def get_adapted_episodes(self):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute(
+                "SELECT episode_no, adapted_text, leaks_json, prompt_tokens, completion_tokens, cost_usd FROM adapted_episodes ORDER BY episode_no"
             ).fetchall()
