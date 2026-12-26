@@ -57,6 +57,14 @@ class StoryBible:
                     rationale TEXT
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS review_queue (
+                    source_name TEXT UNIQUE,
+                    current_localized TEXT,
+                    reason TEXT,
+                    status TEXT DEFAULT 'NEEDS_HUMAN_REVIEW'
+                )
+            """)
 
     def save_extraction(self, extraction: EpisodeExtraction, original_text: str):
         with sqlite3.connect(self.db_path) as conn:
@@ -143,4 +151,29 @@ class StoryBible:
         with sqlite3.connect(self.db_path) as conn:
             return conn.execute(
                 "SELECT source_name, localized_name, item_type, rationale FROM mappings"
+            ).fetchall()
+
+    def update_single_mapping(self, source_name: str, localized_name: str, item_type: str, rationale: str):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM mappings WHERE source_name = ?", (source_name,))
+            conn.execute(
+                "INSERT INTO mappings (source_name, localized_name, item_type, rationale) VALUES (?, ?, ?, ?)",
+                (source_name, localized_name, item_type, rationale),
+            )
+
+    def clear_review_queue(self):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM review_queue")
+
+    def flag_for_human(self, source_name: str, current_localized: str, reason: str):
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO review_queue (source_name, current_localized, reason, status) VALUES (?, ?, ?, 'NEEDS_HUMAN_REVIEW')",
+                (source_name, current_localized, reason),
+            )
+
+    def get_review_queue(self):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute(
+                "SELECT source_name, current_localized, reason, status FROM review_queue"
             ).fetchall()

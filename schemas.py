@@ -43,4 +43,16 @@ class LocalizationBatch(BaseModel):
     mappings: list[LocalizedMapping]
 
 
+class VerificationVerdict(BaseModel):
+    source_name: str
+    localized_name: str
+    status: Literal["LOCALIZED", "ORIGINAL", "MIXED", "INACCURATE"]
+    issue: str = ""
+
+
+class VerificationReport(BaseModel):
+    verdicts: list[VerificationVerdict]
+
+
+
 
