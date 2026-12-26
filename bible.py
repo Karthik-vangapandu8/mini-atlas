@@ -1,7 +1,7 @@
 import json 
 import sqlite3
 from pathlib import Path
-from schemas import EpisodeExtraction , StrategyPlan
+from schemas import EpisodeExtraction, StrategyPlan, LocalizedMapping
 
 class StoryBible:
     def __init__(self,db_path:Path):
@@ -49,6 +49,14 @@ class StoryBible:
                     guideline TEXT
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS mappings (
+                    source_name TEXT UNIQUE,
+                    localized_name TEXT UNIQUE,
+                    item_type TEXT,
+                    rationale TEXT
+                )
+            """)
 
     def save_extraction(self, extraction: EpisodeExtraction, original_text: str):
         with sqlite3.connect(self.db_path) as conn:
@@ -87,3 +95,52 @@ class StoryBible:
                     "INSERT OR REPLACE INTO strategy VALUES (?, ?, ?)",
                     (item.source_term, item.tier, item.guideline),
                 )
+
+    def get_characters_full(self):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute(
+                "SELECT canonical_name, aliases_json, role, family_links_json FROM characters"
+            ).fetchall()
+
+    def get_strategy_meta(self):
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT target_culture, tone_guide FROM strategy_meta WHERE id = 1"
+            ).fetchone()
+        return row or ("", "")
+
+    def get_strategy_full(self):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute("""
+                SELECT e.source_term, e.category, e.context, s.tier, s.guideline
+                FROM entities e
+                LEFT JOIN strategy s ON e.source_term = s.source_term
+            """).fetchall()
+
+    def save_mappings(self, mappings: list[LocalizedMapping]):
+        # Deterministic 1:1 bidirectional uniqueness check before writing
+        seen_src: set[str] = set()
+        seen_loc: set[str] = set()
+        for m in mappings:
+            src_key = m.source_name.strip().lower()
+            loc_key = m.localized_name.strip().lower()
+            if src_key in seen_src:
+                raise ValueError(f"Duplicate source_name in batch: {m.source_name}")
+            if loc_key in seen_loc:
+                raise ValueError(f"1:1 violation — duplicate localized_name: {m.localized_name}")
+            seen_src.add(src_key)
+            seen_loc.add(loc_key)
+
+        with sqlite3.connect(self.db_path) as conn:
+            for m in mappings:
+                conn.execute("DELETE FROM mappings WHERE source_name = ?", (m.source_name,))
+                conn.execute(
+                    "INSERT INTO mappings (source_name, localized_name, item_type, rationale) VALUES (?, ?, ?, ?)",
+                    (m.source_name, m.localized_name, m.item_type, m.rationale),
+                )
+
+    def get_all_mappings(self):
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute(
+                "SELECT source_name, localized_name, item_type, rationale FROM mappings"
+            ).fetchall()

@@ -32,3 +32,15 @@ class StrategyPlan(BaseModel):
     entity_strategies: list[EntityStrategy]
 
 
+class LocalizedMapping(BaseModel):
+    source_name: str
+    localized_name: str
+    item_type: Literal["character", "entity"]
+    rationale: str
+
+
+class LocalizationBatch(BaseModel):
+    mappings: list[LocalizedMapping]
+
+
+
