@@ -2,3 +2,6 @@
 __pycache__/
 *.pyc
 *.sqlite
+scripts/
+output_naive/
+
