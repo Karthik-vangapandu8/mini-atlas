@@ -55,12 +55,56 @@ Evaluated across 3 connected episodes using **Tier 1 deterministic Python assert
 
 ---
 
-## Real Failure Modes Caught & Fixed During Development
+## Real Failure Cases, Live Traces & Regression Tests
 
-1. **Coreference Duplication (Phase 1):** Initial blind per-episode extraction created duplicate rows (`El` vs `Eleven`, `Chief Hopper` vs `Jim Hopper`). Adding **Progressive Consolidation** (injecting `known_chars`/`known_ents` from SQLite per episode) reduced duplicates to **0** (`6/6` canonical characters).
-2. **Cultural Hallucination Caught by Verification Gate (Phase 4):** `gpt-4o-mini` localized `Hawkins National Laboratory` into `"Vijayawada Parantha Kendra"` (*parantha* = flatbread). Phase 4 caught the hallucination, auto-fixed `Eleven -> Padakond` to **`Ekadashi`**, and escalated 2 creative calls (`Vijayawada Prayogashala`, `Pesarattu`) to SQLite `review_queue` (HITL).
-3. **Regex False-Positive on Common English Words (Phase 5):** Case-insensitive leak detection caught real Try-1 leaks (`'Eleven'`, `'Wheeler'`) and auto-retried, but falsely flagged the English verb `"Will they uncover..."` against character `Will Byers`. Fixed cleanly via `COMMON_WORD_NAMES` filtering (covered in `pytest`).
-4. **Weak-Judge Leniency Bias (Evals):** Grading `gpt-4o-mini` outputs with `gpt-4o-mini` rubber-stamped `10/10` even when Naive drifted names and leaked `'Eleven'`. Upgrading to a **`gpt-4o`** literal character-matrix extractor + deterministic Python drift grader eliminated leniency bias.
+Every guardrail in Mini-Atlas exists because of a real failure caught during live runs—each backed by a deterministic test in [`tests/test_atlas.py`](./tests/test_atlas.py):
+
+### Case 1 — Coreference Duplication (`El` vs `Eleven`, `Chief Hopper` vs `Jim Hopper`)
+- **What broke:** Running Phase 1 blindly per episode created duplicate SQLite rows (`'El'` alongside `'Eleven'`; `'Chief Hopper'` alongside `'Jim Hopper'`).
+- **How we solved it:** Added **Progressive Consolidation** in [`extract.py`](./extract.py) — injecting `bible.get_known_items()` into each episode's prompt so existing canonical names are reused.
+- **Verified result:** `6/6` canonical characters across Ep 1–3 with `0` duplicates.
+
+### Case 2 — Bidirectional Name Collision (`Nancy Wheeler` & `Joyce Byers` both → `Lakshmi`)
+- **What broke:** The Naive baseline mapped two distinct characters to `"Lakshmi"`. Using naive SQLite `INSERT OR REPLACE` with two `UNIQUE` columns would silently delete the earlier character row on collision.
+- **How we solved it:** Added deterministic pre-write 1:1 bidirectional validation (`seen_src` + `seen_loc`) and `DELETE + INSERT` in [`bible.py`](./bible.py) (`save_mappings`).
+- **Regression test:** `test_sqlite_bidirectional_unique_rejects_duplicate_localized_name` asserts `ValueError("1:1 violation")`.
+
+### Case 3 — Cultural Hallucination (`Hawkins National Laboratory` → `Vijayawada Parantha Kendra`)
+- **What broke (live Phase 4 trace):**
+  ```text
+  [INACCURATE] Eleven                      -> Padakond | Issue: Awkward in Telugu
+    -> FIXED (try 1): Eleven -> Ekadashi
+  [INACCURATE] Hawkins National Laboratory -> Vijayawada Parantha Kendra | Issue: 'Parantha' is food, not a lab
+    -> ESCALATED TO HITL: review_queue (NEEDS_HUMAN_REVIEW)
+  ```
+- **How we solved it:** [`complete.py`](./complete.py) runs a strict cultural editor audit with targeted retries (`max_retries=2`), auto-fixing `Eleven -> Ekadashi` and escalating stubborn creative calls (`Vijayawada Prayogashala`, `Pesarattu`) to SQLite `review_queue` for Human-in-the-Loop approval (`resolve_human_review`).
+- **Regression test:** `test_hitl_review_queue_flag_and_approve_flow`.
+
+### Case 4 — Source Leaks & Regex False-Positive (`'Eleven'`, `'Wheeler'`, and English verb `"Will"`)
+- **What broke (live Phase 5 trace):**
+  ```text
+  [LEAK DETECTED Ep 2, try 1]: ['Eleven', 'Will'] -> retrying... -> Ep 2: leaks=0 []
+  [LEAK DETECTED Ep 3, try 1]: ['Wheeler', 'Will'] -> retrying... -> Ep 3: leaks=1 ['Will']
+  ```
+  `'Eleven'` and `'Wheeler'` were real LLM leaks (eliminated by the retry loop), while `'Will'` falsely matched the English verb `"Will they uncover..."` against character `Will Byers`.
+- **How we solved it:** Added `COMMON_WORD_NAMES` filtering in [`adapt.py`](./adapt.py) (`build_forbidden_terms`) so standalone common English words don't trigger false positives while full names (`Will Byers`) and real leaks (`El`, `Hawkins`, `Wheeler`, `$500`) are still blocked.
+- **Regression tests:** `test_source_leak_detector_catches_real_leaks` and `test_source_leak_detector_ignores_common_english_verb_will` → **`0` verified leaks across Ep 1–3**.
+
+### Case 5 — Weak-Judge Leniency Bias in Evals (`gpt-4o-mini` grading `gpt-4o-mini`)
+- **What broke:** Grading `gpt-4o-mini` adaptations with `gpt-4o-mini` as the judge rubber-stamped **`10/10` Consistency** for the Naive baseline—even while its own summary cited drifted names (`Arjun Naidu` → `Venu` → `Arjun`) and leaked `'Eleven'`.
+- **How we solved it:** Upgraded [`eval.py`](./eval.py) to a **`gpt-4o` literal character-matrix extractor + deterministic Python drift grader**, exposing Naive's exact `3/6 (50%)` consistency vs. Mini-Atlas's `5/5 (100%)`.
+
+### Deterministic Test Suite Output (`pytest -v`)
+```text
+tests/test_atlas.py::test_sqlite_bidirectional_unique_rejects_duplicate_localized_name PASSED
+tests/test_atlas.py::test_sqlite_bidirectional_unique_allows_clean_mappings PASSED
+tests/test_atlas.py::test_bfs_detects_family_communities_and_entity_dependencies PASSED
+tests/test_atlas.py::test_hitl_review_queue_flag_and_approve_flow PASSED
+tests/test_atlas.py::test_source_leak_detector_catches_real_leaks PASSED
+tests/test_atlas.py::test_source_leak_detector_ignores_common_english_verb_will PASSED
+tests/test_atlas.py::test_langgraph_pipeline_compiles_with_expected_nodes PASSED
+============================== 7 passed in 0.83s ===============================
+```
 
 ---
 
