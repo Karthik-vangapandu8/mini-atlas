@@ -2,3 +2,6 @@ openai
 pydantic
 python-dotenv
 jinja2
+langgraph
+pypdf
+pytest

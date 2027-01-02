@@ -4,4 +4,6 @@ __pycache__/
 *.sqlite
 scripts/
 output_naive/
+.pytest_cache/
+
 
